@@ -15,6 +15,7 @@
 ### Deprecated
 
 ### Security
+- Fix Unauthenticated Socket.IO access. Thanks to @zaara2004
 
 ## [2.7.0] - 2025-11-28
 

@@ -285,6 +285,12 @@ upd_2.6.4() {
   echo 'Main service restarted'
 }
 
+upd_2.7.0() {
+  echo '##########################'
+  echo 'Update from 2.7.0 to 2.7.1'
+  echo '##########################'
+}
+
 #check if we can apply the update
 #FOR THE OLDER ME -> Don't forget to modify the os detection if there is a 2.7.x release !!!
 [[ $checking == '--checking' ]] && check_before_update && exit
