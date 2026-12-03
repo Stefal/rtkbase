@@ -79,6 +79,8 @@ app.config["SECRET_KEY"] = "secret!"
 #app.config["UPLOAD_FOLDER"] = os.path.join(os.path.dirname(__file__), "../logs")
 app.config["DOWNLOAD_FOLDER"] = os.path.join(os.path.dirname(__file__), "../data")
 app.config["LOGIN_DISABLED"] = False
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
 app.config['MAX_CONTENT_LENGTH'] = 1024 * 1024 * 128
 app.config['UPLOAD_EXTENSIONS'] = ['.conf', '.txt', 'ini']
 
@@ -87,7 +89,9 @@ path_to_rtklib = "/usr/local/bin" #TODO find path with which or another tool
 
 login=LoginManager(app)
 login.login_view = 'login_page'
-socketio = SocketIO(app, async_mode = 'gevent')
+#cors_allowed_origins=None: only the app's own origin (scheme + Host header) is accepted,
+#for both polling and websocket handshakes. Prevents cross-site websocket hijacking.
+socketio = SocketIO(app, async_mode = 'gevent', cors_allowed_origins = None)
 bootstrap = Bootstrap4(app)
 
 #Get settings from settings.conf.default and settings.conf
@@ -425,6 +429,17 @@ def download_update(update_path):
         return None
     else:
         return update_archive
+
+@app.before_request
+def check_request_origin():
+    """
+        Reject cross-origin state-changing HTTP requests (CSRF protection).
+        Requests without an Origin header (same-origin GET, local tools) are allowed.
+    """
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        origin = request.headers.get("Origin")
+        if origin and urllib.parse.urlsplit(origin).netloc != request.host:
+            abort(403)
 
 @app.before_request
 def inject_global_infos():
