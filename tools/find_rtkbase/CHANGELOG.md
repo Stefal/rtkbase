@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2] - Not released
+## [0.2] - 2026-12-10
 ### Added
 - Shift+click on "open" button open the browser with the RTKBase ip address.
 ### Changed
