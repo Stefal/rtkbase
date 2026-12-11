@@ -295,7 +295,7 @@ A gnss receiver with a timepulse output is a very accurate [stratum 0](https://e
 + Configure this input as PPS in your operating system.
 
    + Raspberry Pi example: 
-      + Inside /boot/config.txt, add `dtoverlay=pps-gpio,gpiopin=18` on a new line. '18' is the input used for timepulse.
+      + On the RTKBase Armbian image, edit `/boot/firmware/config.txt` (older layouts use `/boot/config.txt`). Add `dtoverlay=pps-gpio,gpiopin=18` on a new line in the `[all]` section, or at the end if there are no section headers. '18' is the input used for timepulse.
       + Inside /etc/modules, add `pps-gpio` on a new line, if it is not already present.
 
    + Orange Pi Zero example, inside /boot/armbianEnv.txt: 
