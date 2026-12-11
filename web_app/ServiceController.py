@@ -16,14 +16,8 @@ class ServiceController(object):
         self.unit = Unit(bytes(unit, 'utf-8'), _autoload=True)
         
     def isActive(self):
-        if self.unit.Unit.ActiveState == b'active':
-            return True
-        elif self.unit.Unit.ActiveState == b'activating':
-            #TODO manage this transitionnal state differently
-            return True
-        else:
-            return False
-    
+        return self.unit.Unit.ActiveState in (b'active', b'activating')
+
     def get_nrestart(self):
         """
             Get the number of restarts since the last service startup
