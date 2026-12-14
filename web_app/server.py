@@ -40,7 +40,7 @@ import requests
 import tempfile
 import argparse
 import html
-
+import functools
 from threading import Thread
 from RTKLIB import RTKLIB
 from ServiceController import ServiceController
@@ -79,6 +79,8 @@ app.config["SECRET_KEY"] = "secret!"
 #app.config["UPLOAD_FOLDER"] = os.path.join(os.path.dirname(__file__), "../logs")
 app.config["DOWNLOAD_FOLDER"] = os.path.join(os.path.dirname(__file__), "../data")
 app.config["LOGIN_DISABLED"] = False
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
 app.config['MAX_CONTENT_LENGTH'] = 1024 * 1024 * 128
 app.config['UPLOAD_EXTENSIONS'] = ['.conf', '.txt', 'ini']
 
@@ -87,7 +89,9 @@ path_to_rtklib = "/usr/local/bin" #TODO find path with which or another tool
 
 login=LoginManager(app)
 login.login_view = 'login_page'
-socketio = SocketIO(app, async_mode = 'gevent')
+#cors_allowed_origins=None: only the app's own origin (scheme + Host header) is accepted,
+#for both polling and websocket handshakes. Prevents cross-site websocket hijacking.
+socketio = SocketIO(app, async_mode = 'gevent', cors_allowed_origins = None)
 bootstrap = Bootstrap4(app)
 
 #Get settings from settings.conf.default and settings.conf
@@ -147,6 +151,23 @@ class LoginForm(FlaskForm):
     remember_me = BooleanField('Remember Me')
     submit = SubmitField('Sign In')
 
+def socketio_auth_only(f):
+    """ Wrapper for socketio events to check if the user is authenticated """
+    @functools.wraps(f)
+    def wrapped(*args, **kwargs):
+        if app.config.get('LOGIN_DISABLED', False):
+            return f(*args, **kwargs)
+        try:
+            if '_user_id' not in session:  # check directly the session, not current_user.is_authenticated, because it could be not set yet
+                print("DEBUG: socketio_auth_only - User not authenticated, disconnecting socketio")
+                disconnect()
+                return
+        except RuntimeError as e:
+            disconnect()
+            print("DEBUG: socketio_auth_only - Error occurred:", e)
+        return f(*args, **kwargs)
+    return wrapped
+
 def update_password(config_object):
     """
         Check in settings.conf if web_password entry contains a value
@@ -167,7 +188,7 @@ def manager():
     """
     max_cpu_temp = 0
     cpu_temp_offset = int(rtkbaseconfig.get("general", "cpu_temp_offset"))
-    services_status = getServicesStatus(emit_pingback=False)
+    services_status = _getServicesStatus(emit_pingback=False)
     main_service = {}
     while True:
         # Make sure max_cpu_temp is always updated
@@ -176,7 +197,7 @@ def manager():
 
         if connected_clients > 0:
             # We only need to emit to the socket if there are clients able to receive it.
-            updated_services_status = getServicesStatus(emit_pingback=False)
+            updated_services_status = _getServicesStatus(emit_pingback=False)
             main_service = updated_services_status[0]
             if  services_status != updated_services_status:
                 services_status = updated_services_status
@@ -288,6 +309,7 @@ def get_sbc_model():
     return sbc_model
 
 @socketio.on("check update", namespace="/test")
+@socketio_auth_only
 def check_update(source_url = None, current_release = None, prerelease=rtkbaseconfig.getboolean("general", "prerelease"), return_emit = True):
     """
         Check if a RTKBase update exists
@@ -332,6 +354,7 @@ def check_update(source_url = None, current_release = None, prerelease=rtkbaseco
     return new_release
 
 @socketio.on("update rtkbase", namespace="/test")
+@socketio_auth_only
 def update_rtkbase(update_file=False):
     """
         Check if a RTKBase update exists, download it and update rtkbase
@@ -406,6 +429,17 @@ def download_update(update_path):
         return None
     else:
         return update_archive
+
+@app.before_request
+def check_request_origin():
+    """
+        Reject cross-origin state-changing HTTP requests (CSRF protection).
+        Requests without an Origin header (same-origin GET, local tools) are allowed.
+    """
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        origin = request.headers.get("Origin")
+        if origin and urllib.parse.urlsplit(origin).netloc != request.host:
+            abort(403)
 
 @app.before_request
 def inject_global_infos():
@@ -563,6 +597,7 @@ def get_infos():
 #### Handle connect/disconnect events ####
 
 @socketio.on("connect", namespace="/test")
+@socketio_auth_only
 def clientConnect():
     global connected_clients
     connected_clients += 1
@@ -574,6 +609,7 @@ def clientConnect():
     rtk.sendState()
 
 @socketio.on("disconnect", namespace="/test")
+@socketio_auth_only
 def clientDisconnect():
     global connected_clients
     connected_clients -=1
@@ -582,6 +618,7 @@ def clientDisconnect():
 #### Log list handling ###
 
 @socketio.on("get logs list", namespace="/test")
+@socketio_auth_only
 def getAvailableLogs():
     #print("DEBUG updating logs")
     rtk.logm.updateAvailableLogs()
@@ -591,16 +628,19 @@ def getAvailableLogs():
 #### str2str launch/shutdown handling ####
 
 @socketio.on("launch base", namespace="/test")
+@socketio_auth_only
 def launchBase():
     rtk.launchBase()
 
 @socketio.on("shutdown base", namespace="/test")
+@socketio_auth_only
 def shutdownBase():
     rtk.shutdownBase()
 
 #### str2str start/stop handling ####
 
 @socketio.on("start base", namespace="/test")
+@socketio_auth_only
 def startBase():
     saved_input_type = rtkbaseconfig.get("main", "receiver_format").strip("'")
     #check if the main service is running and the gnss format is correct. If not, don't try to start rtkrcv with startBase() 
@@ -624,16 +664,19 @@ def startBase():
         rtk.startBase()
 
 @socketio.on("stop base", namespace="/test")
+@socketio_auth_only
 def stopBase():
     rtk.stopBase()
 
 @socketio.on("on graph", namespace="/test")
+@socketio_auth_only
 def continueBase():
     rtk.sleep_count = 0
 
 #### Delete log button handler ####
 
 @socketio.on("delete log", namespace="/test")
+@socketio_auth_only
 def deleteLog(json_msg):
     rtk.logm.deleteLog(json_msg.get("name"))
     # Sending the the new available logs
@@ -642,6 +685,7 @@ def deleteLog(json_msg):
 #### Detect GNSS receiver button handler ####
 
 @socketio.on("detect_receiver", namespace="/test")
+@socketio_auth_only
 def detect_receiver(json_msg):
     print("Detecting gnss receiver")
     #print("DEBUG json_msg: ", json_msg)
@@ -669,6 +713,7 @@ def detect_receiver(json_msg):
     socketio.emit("gnss_detection_result", json.dumps(result), namespace="/test")
 
 @socketio.on("apply_receiver_settings", namespace="/test")
+@socketio_auth_only
 def apply_receiver_settings(json_msg):
     print("Applying gnss receiver new settings")
     print(json_msg)
@@ -680,6 +725,7 @@ def apply_receiver_settings(json_msg):
     socketio.emit("gnss_settings_saved", json.dumps(json_msg), namespace="/test")
 
 @socketio.on("configure_receiver", namespace="/test")
+@socketio_auth_only
 def configure_receiver(brand="", model=""):
     # only some receiver could be configured automaticaly
     # After port detection, the main service will be restarted, and it will take some time. But we have to stop it to
@@ -711,6 +757,7 @@ def configure_receiver(brand="", model=""):
 #### Settings Backup Restore Reset ####
 
 @socketio.on("reset settings", namespace="/test")
+@socketio_auth_only
 def reset_settings():
     switchService({"name":"main", "active":False})
     rtkbaseconfig.merge_default_and_user(os.path.join(rtkbase_path, "settings.conf.default"), os.path.join(rtkbase_path, "settings.conf.default"))
@@ -728,6 +775,7 @@ def backup_settings():
 
 
 @socketio.on("restore settings", namespace="/test")
+@socketio_auth_only
 def restore_settings_file(json_msg):
     #print("DEBUG: type: ", type(json_msg))
     #print("DEBUG: print msg: ", msg)
@@ -760,6 +808,7 @@ def restore_settings_file(json_msg):
 #### Convert ubx file to rinex ####
 
 @socketio.on("rinex conversion", namespace="/test")
+@socketio_auth_only
 def rinex_ign(json_msg):
     #print("DEBUG: json convbin: ", json_msg)
     rinex_type = {"rinex_ign" : "ign", "rinex_nrcan" : "nrcan", "rinex_30s_full" : "30s_full", "rinex_1s_full" : "1s_full"}.get(json_msg.get("rinex-preset"))
@@ -778,6 +827,7 @@ def rinex_ign(json_msg):
 #### Download and convert log handlers ####
 
 @socketio.on("process log", namespace="/test")
+@socketio_auth_only
 def processLog(json_msg):
     log_name = json_msg.get("name")
 
@@ -788,6 +838,7 @@ def processLog(json_msg):
     rtk.processLogPackage(raw_log_path)
 
 @socketio.on("cancel log conversion", namespace="/test")
+@socketio_auth_only
 def cancelLogConversion(json_msg):
     log_name = json_msg.get("name")
     raw_log_path = rtk.logm.log_path + "/" + log_name
@@ -796,11 +847,13 @@ def cancelLogConversion(json_msg):
 #### RINEX versioning ####
 
 @socketio.on("read RINEX version", namespace="/test")
+@socketio_auth_only
 def readRINEXVersion():
     rinex_version = rtk.logm.getRINEXVersion()
     rtk.socketio.emit("current RINEX version", {"version": rinex_version}, namespace="/test")
 
 @socketio.on("write RINEX version", namespace="/test")
+@socketio_auth_only
 def writeRINEXVersion(json_msg):
     rinex_version = json_msg.get("version")
     rtk.logm.setRINEXVersion(rinex_version)
@@ -808,6 +861,7 @@ def writeRINEXVersion(json_msg):
 #### Device hardware functions ####
 
 @socketio.on("reboot device", namespace="/test")
+@socketio_auth_only
 def rebootRtkbase():
     print("Rebooting...")
     rtk.shutdown()
@@ -816,6 +870,7 @@ def rebootRtkbase():
     subprocess.check_output("reboot")
 
 @socketio.on("shutdown device", namespace="/test")
+@socketio_auth_only
 def shutdownRtkbase():
     print("Shutdown...")
     rtk.shutdown()
@@ -824,6 +879,7 @@ def shutdownRtkbase():
     subprocess.check_output(["shutdown", "now"])
 
 @socketio.on("turn off wi-fi", namespace="/test")
+@socketio_auth_only
 def turnOffWiFi():
     print("Turning off wi-fi")
 #    subprocess.check_output("rfkill block wlan", shell = True)
@@ -885,10 +941,10 @@ def restartServices(restart_services_list=None):
 
     #refresh service status
     time.sleep(1)
-    getServicesStatus()
+    _getServicesStatus()
 
-@socketio.on("get services status", namespace="/test")
-def getServicesStatus(emit_pingback=True):
+
+def _getServicesStatus(emit_pingback=True):
     """
         Get the status of services listed in services_list
         (services_list is global)
@@ -925,7 +981,14 @@ def getServicesStatus(emit_pingback=True):
         socketio.emit("services status", json.dumps(services_status), namespace="/test")
     return services_status
 
+@socketio.on("get services status", namespace="/test")
+@socketio_auth_only
+def getServicesStatus(emit_pingback=True):
+    """Wrapper for Socket.IO with authentication verification."""
+    return _getServicesStatus(emit_pingback)
+
 @socketio.on("services switch", namespace="/test")
+@socketio_auth_only
 def switchService(json_msg):
     """
         Start or stop some systemd services
@@ -958,6 +1021,7 @@ def switchService(json_msg):
     #    getServicesStatus()
 
 @socketio.on("form data", namespace="/test")
+@socketio_auth_only
 def update_settings(json_msg):
     """
         Get the form data from the web front end, and save theses values to settings.conf
