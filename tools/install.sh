@@ -346,7 +346,10 @@ rtkbase_requirements(){
       cp "${rtkbase_path}"/tools/udev_rules/*.rules /etc/udev/rules.d/
       udevadm control --reload && udevadm trigger
       # Copying polkitd rules and add rtkbase group
-      "${rtkbase_path}"/tools/install_polkit_rules.sh "${RTKBASE_USER}"
+      "${rtkbase_path}"/tools/install_polkit_rules.sh "${RTKBASE_USER}" || {
+        echo "Failed to install RTKBase polkit rules." >&2
+        exit 1
+      }
       #Copying settings.conf.default as settings.conf
       if [[ ! -f "${rtkbase_path}/settings.conf" ]]
       then
