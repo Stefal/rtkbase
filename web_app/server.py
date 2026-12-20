@@ -958,9 +958,7 @@ def _getServicesStatus(emit_pingback=True):
     for service in services_list:
         try:
             #print("unit qui déconne : ", service["name"])
-            service["active"] = service["unit"].isActive()
-            service["status"] = service["unit"].status()
-            service["result"] = service["unit"].get_result()
+            service["unit"].update_status(service)
             if service.get("result") == "success" and service.get("status") == "running":
                 service["state_ok"] = True
             elif service.get("result") == "exit-code":
