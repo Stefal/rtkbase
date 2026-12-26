@@ -40,7 +40,7 @@ echo 'Deleting udev rules'
 rm /etc/udev/rules.d/90-usb-simcom-at.rules
 rm /etc/udev/rules.d/91-gnss.rules
 echo 'Deleting polkitd rules'
-rm /etc/polkit-1/rules.d/99-rtkbase.rules
+rm -f /usr/share/polkit-1/rules.d/99-rtkbase.rules /etc/polkit-1/rules.d/99-rtkbase.rules
 
 # removing rtkbase folder
 echo 'Deleting rtkbase directory'
